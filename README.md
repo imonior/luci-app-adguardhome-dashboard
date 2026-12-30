@@ -3,7 +3,7 @@
 # AdGuardHome LuCI Dashboard
 
 **Standard AdGuard Home management panel for LuCI 2.0** | **LuCI 2.0 AdGuard Home Dashboard**
-**v2.8.0**
+**v2.8.1**
 
 A complete AdGuard Home management panel for OpenWrt / ImmortalWrt / iStoreOS.
 
@@ -386,6 +386,11 @@ Browser JS View  ──HTTP──▸  Lua Controller  ──exec──▸  Syste
 ## Changelog
 
 > Language: **English (default)** · [中文](README.zh-CN.md#变更记录--changelog) — user-facing docs are English by default; the zh-CN file is the translation companion.
+
+- **v2.8.1**
+  - **Boot autostart is now actually detected and can be enabled from the dashboard.** The old `"Auto-start registered"` line was hardcoded. Real detection had to work around a source-verified mismatch: OpenWrt `rc.common`'s `enabled()` checks only `S${START}$name` / `K${STOP}$name`, while AdGuardHome's official `-s install` (kardianos/service v1.2.4 procd branch) writes `START=21`/`STOP=89` into `/etc/init.d/AdGuardHome` but creates `S50AdGuardHome` / `K02AdGuardHome` symlinks — calling `enabled` on such an install falsely reports disabled. Detection now scans `/etc/rc.d/S??<name>` symlinks (verifying the target points to `init.d/<name>`), and enabling clears all old `S??`/`K??` links first so a duplicate boot link cannot start the service twice. **The UI only offers a one-way "Enable boot autostart" button when autostart is off**; once enabled it shows the status alone with no disable button. The backend `set_autostart` route still accepts `enabled=0` for API/script use; the init script name comes from the fixed whitelist and only `"0"`/`"1"` are accepted
+  - **Core install status is now truthful and live.** `find_binary()` requires both executable permission and a valid semver from `--version`, so a 0-byte, truncated, non-executable or corrupt file no longer displays `"✔ Downloaded"` alongside `"Core version: Unknown"` — it shows `"✖ Not installed"` with the install button. The "Core deployment" row is now refreshed by `updateStatusUI` every 5 seconds (previously it was rendered once and stayed stale after install/removal until a page reload). Process running detection replaces `pgrep -f 'AdGuardHome'` (which could match its own parent `sh -c` command line) with exact-name `pidof AdGuardHome` plus an `<init> status` fallback, used consistently by both `get_status` and the log viewer
+  - Version bumped to 2.8.1; i18n strings updated (both `.lmo` rebuilt); `checksums.sha256` regenerated
 
 - **v2.8.0**
   - **The view JS is now deployed under a version-named file (`dashboard_v2_8_0.js`), and `menu.d`'s view path is rewritten to match — upgrades and downgrades now take effect in the browser automatically, with no manual cache-disable step.** This is the root fix for the whole stale-view saga: until now every version was served from the same URL (`.../view/adguardhome/dashboard.js`), so whether the browser picked up the new file depended entirely on its HTTP cache state (heuristic freshness / conditional revalidation answered `304` by uhttpd, which sends no `Cache-Control`, on routers without a battery-backed RTC). Verified against the LuCI sources (openwrt-22.03): the view JS URL is built from `menu.d`'s `action.path` verbatim (dispatcher.lua:990 → view.htm → ui.js `instantiateView` → luci.js `require()`), so a unique path per version can never hit a stale cache entry — not even the very first upgrade from an older release. Filenames use underscores instead of dots because LuCI's `require()` replaces every `.` with `/`. The in-panel upgrade runner and `install.sh` both read the version from the (downloaded/packaged) `manifest.json`, rewrite `menu.d`, and remove superseded `dashboard*.js` files; `menu.d` joined the backup/restore file lists so a restore always brings back a paired JS + menu. `restore_backup` realigns `menu.d` after restoring legacy backups (which only carry the fixed-name `dashboard.js`), and restoring a pre-2.8.0 backup keeps working. The on-screen cache guide (`showCacheGuide`) stays as a safety net

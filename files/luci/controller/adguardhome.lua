@@ -302,16 +302,53 @@ local function try_with_proxies(url, expect_json)
     return ""
 end
 
+-- 核心二进制有效性：必须可执行，且 `--version` 能返回合法 semver。
+-- 只查可读会把 0 字节、截断或损坏的文件判成「✔ 已下载」，而「核心版本」却是「未知」，
+-- 两行自相矛盾；校验失败时前端应显示「✖ 未安装 + 下载安装」，让重装/升级修复它。
+-- Valid core: executable AND able to report a semver via --version.
+local function binary_version(path)
+    if not path or path == "" then return "" end
+    local out = util.exec(path .. " --version 2>&1") or ""
+    local v = out:match("version%s+v?([%d]+%.[%d]+%.[%d]+[%w%.%+%-]*)")
+        or out:match("v?([%d]+%.[%d]+%.[%d]+[%w%.%+%-]*)")
+    if v and safe_version(v) ~= "" then return v end
+    return ""
+end
+
+local function is_valid_binary(path)
+    if not path or path == "" then return nil end
+    if not fs.access(path, 'x') then return nil end
+    if binary_version(path) == "" then return nil end
+    return path
+end
+
 local function find_binary()
     for _, p in ipairs(BIN_PATHS) do
-        if fs.access(p, 'r') then
+        if is_valid_binary(p) then
             return p
         end
     end
     local which_out = util.exec("which AdGuardHome 2>/dev/null")
     which_out = which_out and which_out:gsub("^%s+", ""):gsub("%s+$", "") or ""
-    if which_out ~= "" and fs.access(which_out, 'r') then
+    if is_valid_binary(which_out) then
         return which_out
+    end
+    return nil
+end
+
+-- 精确判定核心进程：pidof 按进程名（comm）匹配，不会像 `pgrep -f 'AdGuardHome'`
+-- 那样误命中父 shell 的 `-c "pgrep -f 'AdGuardHome'"` 命令行。
+-- 返回 PID；-1 表示 init script 确认运行中但拿不到 PID；未运行返回 nil。
+local function get_core_pid(bin_path, init_script)
+    local out = util.exec("pidof AdGuardHome 2>/dev/null") or ""
+    local pid = out:match("(%d+)")
+    if pid then return tonumber(pid) end
+    if init_script then
+        local svc = util.exec(init_script .. " status 2>&1") or ""
+        if svc:match("[Rr]unning") then
+            local p = svc:match("[Pp]id%s*[:=]?%s*(%d+)") or svc:match("(%d+)")
+            return p and tonumber(p) or -1
+        end
     end
     return nil
 end
@@ -323,6 +360,67 @@ local function find_init_script()
         end
     end
     return nil
+end
+
+-- Boot autostart is decided by an /etc/rc.d/S??<name> symlink, NOT by `<init> enabled` alone.
+-- Source-verified: OpenWrt rc.common's enabled() checks only S${START}$name / K${STOP}$name,
+-- while AdGuardHome's official -s install (kardianos/service v1.2.4, procd branch) writes
+-- START=21 / STOP=89 into /etc/init.d/AdGuardHome but creates S50AdGuardHome / K02AdGuardHome
+-- symlinks. Calling `enabled` on such an install falsely reports disabled.
+-- 开机自启由 /etc/rc.d/S??<name> 软链决定，不能只信 `<init> enabled`：
+-- 源码核实 OpenWrt rc.common 的 enabled() 只查 S${START}$name / K${STOP}$name，而
+-- AdGuardHome 官方 -s install（kardianos/service v1.2.4 procd 分支）在脚本里写
+-- START=21 / STOP=89、却建 S50AdGuardHome / K02AdGuardHome 软链，enabled 会误报未启用。
+local function autostart_name(init_script)
+    local name = init_script and init_script:match("([^/]+)$") or ""
+    if name == "" or name == "." or name == ".." or not name:match("^[%w_.-]+$") then
+        return nil
+    end
+    return name
+end
+
+local function get_autostart_state(init_script)
+    local name = autostart_name(init_script)
+    if not name then return false, "" end
+    local pat_name = name:gsub("([%.%-])", "%%%1")
+    local out = util.exec("ls -l /etc/rc.d/S??" .. name .. " 2>/dev/null") or ""
+    for line in out:gmatch("([^\n]+)") do
+        -- BusyBox ls -l prints just the basename; GNU/macOS prints the full path.
+        -- BusyBox 只打印文件名，GNU/macOS 打印完整路径，两者都要兼容。
+        local link = line:match("(S%d%d" .. pat_name .. ")%s+->%s+%S*init%.d/" .. pat_name .. "%s*$")
+        if link then return true, "/etc/rc.d/" .. link end
+    end
+    return false, ""
+end
+
+local function set_autostart_state(init_script, enable)
+    local name = autostart_name(init_script)
+    if not name then return false, "", "invalid init script name" end
+    -- Clear ALL S??/K?? links first: AGH's installer creates S50/K02 while the script
+    -- declares START=21/STOP=89, so a bare `enable` would leave duplicate boot links.
+    -- 先清理全部 S??/K?? 链：AGH 安装器建 S50/K02 而脚本声明 START=21/STOP=89，
+    -- 直接 enable 会同时留下两条开机链、导致开机启动两次。
+    local clean = "rm -f /etc/rc.d/S??" .. name .. " /etc/rc.d/K??" .. name .. " 2>/dev/null"
+    local out = ""
+    if enable then
+        util.exec(clean)
+        out = util.exec(init_script .. " enable 2>&1") or ""
+        local ok, link = get_autostart_state(init_script)
+        if not ok then
+            -- Fallback if rc.common's enable produced no S link (e.g. START unset)
+            -- 若 rc.common 的 enable 未建出 S 链（例如脚本未设 START）则兜底建链
+            util.exec("ln -sf \"../init.d/" .. name .. "\" \"/etc/rc.d/S50" .. name .. "\" 2>/dev/null")
+            util.exec("ln -sf \"../init.d/" .. name .. "\" \"/etc/rc.d/K02" .. name .. "\" 2>/dev/null")
+            out = out .. "\n(fallback: created S50" .. name .. " symlink)"
+        end
+        ok, link = get_autostart_state(init_script)
+        return ok, link, out
+    else
+        out = util.exec(init_script .. " disable 2>&1") or ""
+        util.exec(clean)
+        local enabled = get_autostart_state(init_script)
+        return (not enabled), "", out
+    end
 end
 
 function index()
@@ -351,6 +449,7 @@ function index()
     --   is what broke every write route in v2.6.4. Restored to call() in v2.6.9.
     entry({"admin", "services", "adguardhome", "status"}, call("get_status"), nil, nil)
     entry({"admin", "services", "adguardhome", "action"}, call("do_action"), nil, nil)
+    entry({"admin", "services", "adguardhome", "set_autostart"}, call("do_set_autostart"), nil, nil)
     entry({"admin", "services", "adguardhome", "set_proxy"}, call("set_proxy"), nil, nil)
     entry({"admin", "services", "adguardhome", "del_proxy_builtin"}, call("del_proxy_builtin"), nil, nil)
     entry({"admin", "services", "adguardhome", "restore_proxy_builtins"}, call("restore_proxy_builtins"), nil, nil)
@@ -377,6 +476,8 @@ function get_status()
         port = 3000,
         bin_path = "",
         init_script = "",
+        autostart = false,
+        autostart_link = "",
         proxy = "",
         dashboard_version = get_installed_version()
     }
@@ -392,26 +493,17 @@ function get_status()
     status.service_installed = init_script ~= nil
     status.bin_path = bin_path or ""
     status.init_script = init_script or ""
+    status.autostart, status.autostart_link = get_autostart_state(init_script)
 
-    local pid_out = util.exec("pgrep -f 'AdGuardHome' 2>/dev/null")
-    local pid = pid_out and pid_out:match("(%d+)") or nil
+    local pid = get_core_pid(bin_path, init_script)
     if pid then
         status.running = true
-        status.pid = tonumber(pid)
-    elseif init_script then
-        local svc_out = util.exec(init_script .. " status 2>&1")
-        if svc_out and svc_out:match("[Rr]unning") then
-            status.running = true
-        end
+        if pid > 0 then status.pid = pid end
     end
 
     if bin_path then
-        local ver = util.exec(bin_path .. " --version 2>&1")
-        if ver then
-            local v = ver:match("version v?([%d%.]+)")
-            if not v then v = ver:match("([%d%.]+)") end
-            if v then status.version = "v" .. v end
-        end
+        local v = binary_version(bin_path)
+        if v ~= "" then status.version = "v" .. v end
     end
 
     for _, p in ipairs(CONFIG_PATHS) do
@@ -509,6 +601,36 @@ function do_action()
     
     http.prepare_content("application/json")
     http.write_json({ success = true, output = result })
+end
+
+-- Toggle boot autostart for the detected init script. Only accepts "1" or "0";
+-- the script name comes from the fixed INIT_SCRIPTS whitelist via autostart_name().
+-- 切换已探测到的 init 脚本的开机自启。仅接受 "1"/"0"，脚本名来自固定白名单并通过
+-- autostart_name() 白名单校验，无注入面。
+function do_set_autostart()
+    local enabled = post_value("enabled")
+    if enabled ~= "1" and enabled ~= "0" then
+        http.prepare_content("application/json")
+        http.write_json({ success = false, error = "invalid enabled value" })
+        return
+    end
+    local init_script = find_init_script()
+    if not init_script then
+        http.prepare_content("application/json")
+        http.write_json({ success = false, error = "init script not found" })
+        return
+    end
+
+    local want = (enabled == "1")
+    log_start("[" .. os.date("%Y-%m-%d %H:%M:%S") .. "] " ..
+        (want and "Enabling" or "Disabling") .. " boot autostart: " .. init_script)
+    local ok, _, out = set_autostart_state(init_script, want)
+    local state, link = get_autostart_state(init_script)
+    if out and out ~= "" then log_line(out) end
+    log_line("  autostart = " .. tostring(state) .. (link ~= "" and (" (" .. link .. ")") or ""))
+
+    http.prepare_content("application/json")
+    http.write_json({ success = ok, autostart = state, autostart_link = link, output = out })
 end
 
 -- 从 AGH 的 CHANGELOG.md（raw.githubusercontent.com 上的同一 host，与面板版本检查一致）
@@ -1297,9 +1419,9 @@ function get_log()
         local ver = util.exec(bin_path .. " --version 2>&1") or ""
         ver = ver:gsub("^%s+", ""):gsub("%s+$", "")
         status = ver
-        local pid_out = util.exec("pgrep -f 'AdGuardHome' 2>/dev/null")
-        if pid_out and pid_out:match("%d") then
-            status = status .. "\nPID: " .. (pid_out:match("(%d+)") or "N/A") .. " (running)"
+        local pid = get_core_pid(bin_path, find_init_script())
+        if pid then
+            status = status .. "\nPID: " .. (pid > 0 and tostring(pid) or "N/A") .. " (running)"
         else
             status = status .. "\nStatus: stopped"
         end

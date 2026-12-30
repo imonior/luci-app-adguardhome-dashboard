@@ -7,7 +7,7 @@
  * 用于「防旧视图」自修复：若服务端版本与此不一致，说明浏览器在跑缓存的旧 JS，自动清缓存硬重载。
  * Version of THIS view JS (keep in sync with the release version / manifest.json when bumping).
  * Drives the anti-stale-view self-heal: a server version mismatch means a cached old JS is running. */
-var DASHBOARD_VIEW_VERSION = "2.8.0";
+var DASHBOARD_VIEW_VERSION = "2.8.1";
 /* 本视图 JS 的部署路径（自修复时用于绕过 HTTP 缓存重新拉取自己）
  * Deployed path of this view JS (used by the self-heal to re-fetch itself past the HTTP cache). */
 
@@ -73,7 +73,14 @@ var _EN = {
     '确认安装': 'Confirm Install',
     '安装任务已启动，请在下方日志查看器中查看进度': 'Install task started, check progress in the log viewer below',
     '安装任务启动失败': 'Install task failed to start',
-    '✔ 已安装系统服务 | ✔ 开机自启已注册': '✔ System service installed | ✔ Auto-start registered',
+    '✔ 已安装系统服务': '✔ System service installed',
+    '开机自启': 'Boot autostart',
+    '—（未注册服务）': '— (service not registered)',
+    '✔ 已启用开机自启': '✔ Boot autostart enabled',
+    '✖ 未启用开机自启': '✖ Boot autostart disabled',
+    '启用开机自启动': 'Enable boot autostart',
+    '已启用开机自启': 'Boot autostart enabled',
+    '已关闭开机自启': 'Boot autostart disabled',
     '● 正在运行': '● Running',
     '■ 已停止': '■ Stopped',
     'AdGuardHome 已是最新版本': 'AdGuardHome is up to date',
@@ -491,6 +498,13 @@ return view.extend({
         });
     },
 
+    sendAutostart: function(enabled) {
+        var url = L.url('admin/services/adguardhome/set_autostart');
+        return request.post(url, { enabled: enabled ? '1' : '0' }).then(function(res) {
+            return res.json();
+        });
+    },
+
     fetchUpdate: function() {
         var proxy = this.getSelectedProxy();
         var url = L.url('admin/services/adguardhome/check_update');
@@ -681,6 +695,7 @@ return view.extend({
             }
         }
 
+        this.registerServiceBtn = null;
         var isBinInstalled = !!status.installed;
         var isServiceInstalled = !!status.service_installed;
         var isRunning = !!status.running;
@@ -1018,20 +1033,21 @@ return view.extend({
             E('div', { class: 'cbi-section' }, [
                 E('h3', {}, T('实时仪表盘')),
                 E('table', { class: 'table cbi-section-table', style: 'width:100%; max-width:650px;' }, [
+                    /* 核心部署行由 updateStatusUI 每 5 秒同步：安装/损坏/重装后无需刷新页面 */
                     E('tr', { class: 'tr' }, [
                         E('td', { class: 'td', style: 'width:32%;font-weight:bold' }, T('核心部署')),
-                        E('td', { class: 'td' }, isBinInstalled
-                            ? E('span', { style: 'color:#2dca73;font-weight:bold' }, T('✔ 已下载') + ' (' + (status.bin_path || '/opt/AdGuardHome/AdGuardHome') + ')')
-                            : E('span', {}, [
-                                E('span', { style: 'color:#e74c3c;font-weight:bold' }, T('✖ 未安装')),
-                                '  ',
-                                E('button', {
-                                    class: 'btn cbi-button cbi-button-apply',
-                                    style: 'margin-left:8px',
-                                    click: function() { self.doInstallCore(); }
-                                }, T('下载安装'))
-                            ])
-                        )
+                        E('td', { class: 'td' }, [
+                            (self.coreStatusEl = E('span', {
+                                style: isBinInstalled ? 'color:#2dca73;font-weight:bold' : 'color:#e74c3c;font-weight:bold'
+                            }, isBinInstalled
+                                ? T('✔ 已下载') + ' (' + (status.bin_path || '/opt/AdGuardHome/AdGuardHome') + ')'
+                                : T('✖ 未安装'))),
+                            (self.installCoreBtn = E('button', {
+                                class: 'btn cbi-button cbi-button-apply',
+                                style: 'margin-left:8px' + (isBinInstalled ? ';display:none' : ''),
+                                click: function() { self.doInstallCore(); }
+                            }, T('下载安装')))
+                        ])
                     ]),
                     E('tr', { class: 'tr' }, [
                         E('td', { class: 'td', style: 'font-weight:bold' }, T('核心版本')),
@@ -1039,18 +1055,31 @@ return view.extend({
                     ]),
                     E('tr', { class: 'tr' }, [
                         E('td', { class: 'td', style: 'font-weight:bold' }, T('服务状态')),
-                        E('td', { class: 'td' }, isServiceInstalled
-                            ? E('span', { style: 'color:#2dca73' }, T('✔ 已安装系统服务 | ✔ 开机自启已注册'))
-                            : E('span', {}, [
-                                E('span', { style: 'color:#f39c12;font-weight:bold' }, T('⚠️ 未注册服务')),
-                                '  ',
-                                E('button', {
-                                    class: 'btn cbi-button cbi-button-apply',
-                                    style: 'margin-left:8px;background-color:#9b59b6;color:#fff!important;text-shadow:0 -1px 0 rgba(0,0,0,0.3);font-weight:bold',
-                                    click: function() { self.execAction('install_service'); }
-                                }, T('注册系统服务'))
-                            ])
-                        )
+                        E('td', { class: 'td' }, [
+                            (self.serviceStatusEl = E('span', {
+                                style: isServiceInstalled ? 'color:#2dca73' : 'color:#f39c12;font-weight:bold'
+                            }, isServiceInstalled ? T('✔ 已安装系统服务') : T('⚠️ 未注册服务'))),
+                            isServiceInstalled ? '' : (self.registerServiceBtn = E('button', {
+                                class: 'btn cbi-button cbi-button-apply',
+                                style: 'margin-left:8px;background-color:#9b59b6;color:#fff!important;text-shadow:0 -1px 0 rgba(0,0,0,0.3);font-weight:bold',
+                                click: function() { self.execAction('install_service'); }
+                            }, T('注册系统服务')))
+                        ])
+                    ]),
+                    /* Autostart is read from the actual /etc/rc.d/S?? symlink, not hardcoded.
+                       The button only ever enables it: once enabled, no disable button is shown.
+                       开机自启读自真实的 /etc/rc.d/S?? 软链，不再写死；仅提供「启用」单向操作，
+                       已启用时只显示状态、不显示关闭按钮。updateStatusUI 负责同步。 */
+                    E('tr', { class: 'tr' }, [
+                        E('td', { class: 'td', style: 'font-weight:bold' }, T('开机自启')),
+                        E('td', { class: 'td' }, [
+                            (self.autostartStatusEl = E('span', {}, '')),
+                            (self.autostartBtnEl = E('button', {
+                                class: 'btn cbi-button cbi-button-action',
+                                style: 'margin-left:8px;padding:1px 8px;font-size:12px',
+                                click: function() { self.setAutostart(true); }
+                            }, T('启用开机自启动')))
+                        ])
                     ]),
                     E('tr', { class: 'tr' }, [
                         E('td', { class: 'td', style: 'font-weight:bold' }, T('运行状态')),
@@ -1179,12 +1208,45 @@ return view.extend({
             this.versionEl.textContent = versionStr;
         }
 
+        if (this.coreStatusEl) {
+            var hasCore = !!status.installed;
+            this.coreStatusEl.textContent = hasCore
+                ? T('✔ 已下载') + ' (' + (status.bin_path || '/opt/AdGuardHome/AdGuardHome') + ')'
+                : T('✖ 未安装');
+            this.coreStatusEl.style.color = hasCore ? '#2dca73' : '#e74c3c';
+            this.coreStatusEl.style.fontWeight = 'bold';
+            if (this.installCoreBtn) {
+                this.installCoreBtn.style.display = hasCore ? 'none' : '';
+            }
+        }
+
         if (this.runningEl) {
             this.runningEl.textContent = isRunning
                 ? T('● 正在运行') + (pid !== '—' ? ' (PID ' + pid + ')' : '')
                 : T('■ 已停止');
             this.runningEl.style.color = isRunning ? '#2dca73' : '#e74c3c';
             this.runningEl.style.fontWeight = 'bold';
+        }
+
+        if (this.serviceStatusEl) {
+            var hasService = !!status.service_installed;
+            this.serviceStatusEl.textContent = hasService ? T('✔ 已安装系统服务') : T('⚠️ 未注册服务');
+            this.serviceStatusEl.style.color = hasService ? '#2dca73' : '#f39c12';
+            if (this.registerServiceBtn) {
+                this.registerServiceBtn.style.display = hasService ? 'none' : '';
+            }
+        }
+
+        if (this.autostartStatusEl && this.autostartBtnEl) {
+            var hasService = !!status.service_installed;
+            var auto = hasService && !!status.autostart;
+            this.autostartStatusEl.textContent = !hasService ? T('—（未注册服务）')
+                : (auto ? T('✔ 已启用开机自启') : T('✖ 未启用开机自启'));
+            this.autostartStatusEl.style.color = !hasService ? theme.mutedColor : (auto ? '#2dca73' : '#e74c3c');
+            this.autostartStatusEl.style.fontWeight = hasService ? 'bold' : 'normal';
+            /* 仅未启用时显示「启用开机自启动」；已启用时隐藏按钮，不提供关闭入口 */
+            this.autostartBtnEl.style.display = (hasService && !auto) ? '' : 'none';
+            this.autostartBtnEl.textContent = T('启用开机自启动');
         }
 
         if (this.portEl) {
@@ -1833,6 +1895,26 @@ return view.extend({
         }).catch(function(err) {
             ui.hideModal();
             ui.addNotification(null, T('执行异常: ') + (err.message || err), 'error');
+            self.refreshLog();
+        });
+    },
+
+    setAutostart: function(enabled) {
+        var self = this;
+        var btn = this.autostartBtnEl;
+        if (btn) btn.disabled = true;
+        return this.sendAutostart(enabled).then(function(res) {
+            if (res && res.success) {
+                ui.addNotification(null, enabled ? T('已启用开机自启') : T('已关闭开机自启'), 'info');
+            } else {
+                var msg = (res && (res.error || res.output)) || T('未知错误');
+                ui.addNotification(null, T('操作失败: ') + msg, 'error');
+            }
+            return self.fetchStatus().then(function(data) { self.updateStatusUI(data); });
+        }).catch(function(err) {
+            ui.addNotification(null, T('执行异常: ') + (err.message || err), 'error');
+        }).then(function() {
+            if (btn) btn.disabled = false;
             self.refreshLog();
         });
     },

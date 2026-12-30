@@ -3,7 +3,7 @@
 # AdGuardHome LuCI Dashboard
 
 **LuCI 2.0 标准 AdGuard Home 管理面板** | **LuCI 2.0 AdGuard Home Dashboard**
-**v2.8.0**
+**v2.8.1**
 
 为 OpenWrt / ImmortalWrt / iStoreOS 提供完整的 AdGuard Home 管理面板。
 
@@ -378,6 +378,11 @@ chmod 755 /opt/AdGuardHome/AdGuardHome
 ## 变更记录 / Changelog
 
 > 语言切换 / Language: **中文（当前）** · [English](README.md#changelog) —— 对外文档默认英文，本节为中文对照版。
+
+- **v2.8.1**
+  - **管理界面新增「开机自启动」的真实状态检测与启用操作**。此前「✔ 开机自启已注册」是写死的文案。真实检测绕开了一处源码级核实的错位：OpenWrt `rc.common` 的 `enabled()` 只查 `S${START}$name` / `K${STOP}$name`，而 AdGuardHome 官方 `-s install`（kardianos/service v1.2.4 procd 分支）在 `/etc/init.d/AdGuardHome` 里写 `START=21`/`STOP=89`、却建 `S50AdGuardHome` / `K02AdGuardHome` 软链，直接调 `enabled` 会误报「未启用」。现改为扫描 `/etc/rc.d/S??<name>` 软链（校验目标指向 `init.d/<name>`），启用时先清掉全部 `S??`/`K??` 旧链，避免 S50+S21 双链致开机启动两次。**界面只提供单向「启用开机自启动」按钮：未设置自启时显示，已启用时只显示状态、不显示关闭按钮**。后端 `set_autostart` 路由仍保留 `enabled=0` 供 API/脚本使用；脚本名来自固定白名单，仅接受 `"0"`/`"1"`
+  - **核心（core）安装状态改为真实校验且实时刷新**：`find_binary()` 现要求可执行权限且 `--version` 返回合法 semver，0 字节、截断、无执行位或损坏的文件不再出现「✔ 已下载」与「核心版本：未知」自相矛盾的状态，而是显示「✖ 未安装 + 下载安装」；「核心部署」行纳入 `updateStatusUI` 每 5 秒同步（此前只在页面加载时渲染一次，安装/移除后要刷新页面才更新）。进程运行态检测弃用 `pgrep -f 'AdGuardHome'`（可能误匹配自身父 `sh -c` 命令行），改为精确进程名 `pidof AdGuardHome` + `<init> status` 兜底，`get_status` 与日志查看器统一使用
+  - 版本升至 2.8.1；i18n 词条更新（两份 `.lmo` 重编）；重新生成 `checksums.sha256`
 
 - **v2.8.0**
   - **视图 JS 改为按版本命名部署（`dashboard_v2_8_0.js`），并同步改写 `menu.d` 的视图路径——升级与降级后浏览器自动加载新版本，不再需要手动禁用缓存。** 这是整条「旧视图」战线的根治方案：此前所有版本都从同一个 URL（`.../view/adguardhome/dashboard.js`）提供，浏览器能否拿到新文件完全取决于其 HTTP 缓存状态（启发式新鲜期内不发请求 / 条件重验证被 uhttpd 回 `304`——uhttpd 不发 `Cache-Control`，无电池 RTC 的路由器时钟回跳后更甚）。已对照 LuCI 源码逐行核实（openwrt-22.03）：视图 JS 的 URL 由 `menu.d` 的 `action.path` 原样决定（dispatcher.lua:990 → view.htm → ui.js `instantiateView` → luci.js `require()`），因此每个版本一条唯一 URL，浏览器不可能命中旧缓存条目——包括从旧版本的第一次升级。文件名用下划线而非点号，因为 LuCI 的 `require()` 会把 `.` 全部替换成 `/`。面板升级 runner 与 `install.sh` 都从（下载的/包内的）`manifest.json` 读取版本号、改写 `menu.d` 并清理被取代的 `dashboard*.js`；`menu.d` 加入备份/恢复清单，恢复时 JS 与 menu 永远成对。`restore_backup` 在恢复旧格式备份（只含固定名 `dashboard.js`）后自动对齐 `menu.d`，恢复 v2.8.0 之前的备份依旧可用。面板内的缓存引导框（showCacheGuide）保留作为兜底

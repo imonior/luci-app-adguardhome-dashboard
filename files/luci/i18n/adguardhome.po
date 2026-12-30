@@ -138,9 +138,6 @@ msgstr "✔ Downloaded"
 msgid "✖ 未发现程序 (请运行官网命令安装)"
 msgstr "✖ Not found (Please run official install command)"
 
-msgid "✔ 已安装系统服务 | ✔ 开机自启已注册"
-msgstr "✔ System service installed | ✔ Auto-start registered"
-
 msgid "⚠️ 未注册服务 (使用二进制保底控制)"
 msgstr "⚠️ Service not registered (Using binary fallback control)"
 
@@ -429,3 +426,26 @@ msgstr "Built-in mirror removed; bring it back anytime with "Restore default mir
 msgid "恢复默认镜像"
 msgstr "Restore default mirrors"
 
+msgid "✔ 已安装系统服务"
+msgstr "✔ System service installed"
+
+msgid "开机自启"
+msgstr "Boot autostart"
+
+msgid "—（未注册服务）"
+msgstr "— (service not registered)"
+
+msgid "✔ 已启用开机自启"
+msgstr "✔ Boot autostart enabled"
+
+msgid "✖ 未启用开机自启"
+msgstr "✖ Boot autostart disabled"
+
+msgid "启用开机自启动"
+msgstr "Enable boot autostart"
+
+msgid "已启用开机自启"
+msgstr "Boot autostart enabled"
+
+msgid "已关闭开机自启"
+msgstr "Boot autostart disabled"
