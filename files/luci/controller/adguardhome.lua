@@ -155,8 +155,8 @@ end
 -- proxyBuiltins). The delete action only accepts these literals, so the hidden file only
 -- ever receives constants — no injection surface.
 local PROXY_BUILTIN_MIRRORS = {
-    "mirror|https://ghfast.top/",
-    "mirror|https://gh-proxy.com/"
+    "mirror|https://gh-proxy.com/",
+    "mirror|https://ghfast.top/"
 }
 
 -- 读取被删除的预置镜像集合（返回 array；只保留白名单内的行，忽略空行与外来内容）。

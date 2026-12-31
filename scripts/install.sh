@@ -109,8 +109,8 @@ for _arg in "$@"; do
             echo "  -h, --help"
             echo "        Show this help and exit."
             echo ""
-            echo "  GITHUB_PROXY=mirror|https://ghfast.top/   force a mirror (mainland CN only)"
-            echo "  GITHUB_PROXY=proxy|http://127.0.0.1:7890  force a full proxy server (any region)"
+            echo "  GITHUB_PROXY=https://gh-proxy.com/               force a mirror (mainland CN only, default)"
+            echo "  GITHUB_PROXY='proxy|http://127.0.0.1:7890'      force a full proxy server (any region)"
             echo ""
             echo "  AdGuard Home core (optional):"
             echo "        Put the official AdGuardHome_linux_<arch>.tar.gz next to this project"
@@ -133,8 +133,8 @@ done
 # Outside CN they are neither listed nor probed; only Direct and Custom proxy are offered.
 # Only long-lived public mirrors are kept; short-lived domains like kkgithub.com are removed.
 PROXY_LIST="
-mirror|https://ghfast.top/
 mirror|https://gh-proxy.com/
+mirror|https://ghfast.top/
 "
 
 # v2.8.0: 用户在面板删除的预置镜像不再作为候选（/etc/adguardhome-dashboard.proxy_hidden，
@@ -325,7 +325,7 @@ gh_prompt_custom() {
     while true; do
         echo ""
         log "$(_t "Custom proxy — two types are supported:" "自定义代理 —— 支持两种类型：")"
-        echo "    1) $(_t "Mirror source (URL prefix), e.g. https://ghfast.top/ — mainland China only" "镜像源（URL 前缀），如 https://ghfast.top/ —— 仅中国大陆有效")"
+        echo "    1) $(_t "Mirror source (URL prefix), e.g. https://gh-proxy.com/ — mainland China only" "镜像源（URL 前缀），如 https://gh-proxy.com/ —— 仅中国大陆有效")"
         echo "    2) $(_t "Full proxy server (curl -x), e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080 — any region" "全量代理服务器（curl -x），如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080 —— 任意地区可用")"
         printf "$(_t "Select type [1/2, default 1]: " "请选择类型 [1/2，默认 1]: ")"
         read_input _c_type || true
@@ -466,9 +466,9 @@ gh_select_connection() {
     echo ""
     log "$(_t "Testing GitHub connectivity (direct + proxies)..." "正在测试 GitHub 连通性（直连 + 各代理）...")"
 
-    # 预置镜像（ghfast.top / gh-proxy.com）仅在中国大陆有效：境外（IS_CN=0）时既不测试也不展示，
+    # 预置镜像（默认 gh-proxy.com / 备选 ghfast.top）仅在中国大陆有效：境外（IS_CN=0）时既不测试也不展示，
     # 只保留「直连」与「自定义代理 URL」——手动输入始终可用（也可用 GITHUB_PROXY 环境变量指定）。
-    # Built-in mirrors (ghfast.top / gh-proxy.com) only serve mainland CN: outside CN (IS_CN=0) they are
+    # Built-in mirrors (default gh-proxy.com / alternative ghfast.top) only serve mainland CN: outside CN (IS_CN=0) they are
     # neither tested nor listed — only "Direct" and "Custom proxy URL" remain. Manual input is always
     # available (or set GITHUB_PROXY). Region unknown (IS_CN="") keeps the full candidate list.
     _effective_proxies="$PROXY_LIST"
@@ -622,9 +622,14 @@ else
     # If GITHUB_PROXY env is explicitly set, honor it without prompting (override)
     # 若显式设置 GITHUB_PROXY 环境变量，则直接使用（覆盖交互选择）
     # 显式类型前缀 `mirror|` / `proxy|` 优先；裸值以结尾斜杠区分：
-    #   https://ghfast.top/   → 镜像源（仅中国大陆）
+    #   https://gh-proxy.com/ → 镜像源（仅中国大陆）
     #   http://127.0.0.1:7890 → 全量代理（curl -x）
     # An explicit `mirror|` / `proxy|` prefix wins; for a bare value the trailing slash decides.
+    # 显式设置时先校验规格并做一次连通性预检：无效/不可达时不写持久化代理文件，
+    # 回退直连并给出明确提示，让面板仍有机会安装（装好后可在面板界面继续装核心）。
+    # Validate the spec and preflight connectivity: an invalid/unreachable explicit proxy
+    # is never persisted; fall back to Direct with an explicit notice so the panel can
+    # still be installed (the core can be installed later from the dashboard UI).
     if [ -n "$GITHUB_PROXY" ]; then
         case "$GITHUB_PROXY" in
             mirror\|*|proxy\|*) _gps="$GITHUB_PROXY" ;;
@@ -632,6 +637,31 @@ else
             *)                  _gps="proxy|$GITHUB_PROXY" ;;
         esac
         gh_parse_spec "$_gps"
+        _gp_bad=0
+        if [ "$PROXY_MODE" = "proxy" ]; then
+            if ! gh_valid_proxy "$PROXY_ADDR"; then
+                log "$(_t "Invalid GITHUB_PROXY '$GITHUB_PROXY': full proxy needs a scheme or host:port (e.g. proxy|http://127.0.0.1:7890)" "无效的 GITHUB_PROXY '$GITHUB_PROXY'：全量代理需带协议或 host:port（如 proxy|http://127.0.0.1:7890）")"
+                _gp_bad=1
+            fi
+        elif ! gh_valid_mirror "$PROXY_ADDR"; then
+            log "$(_t "Invalid GITHUB_PROXY '$GITHUB_PROXY': mirror needs http:// or https:// (e.g. mirror|https://gh-proxy.com/)" "无效的 GITHUB_PROXY '$GITHUB_PROXY'：镜像源需以 http:// 或 https:// 开头（如 mirror|https://gh-proxy.com/）")"
+            _gp_bad=1
+        fi
+        if [ "$_gp_bad" = "0" ] && ! gh_curl "$TEST_URL" -fsSL -m 10 -o /dev/null 2>/dev/null; then
+            log "$(_t "GITHUB_PROXY connection '$CONNECTION_LABEL' is unreachable" "GITHUB_PROXY 指定的连接 '$CONNECTION_LABEL' 不可达")"
+            if [ "$PROXY_MODE" = "proxy" ]; then
+                case "$PROXY_ADDR" in
+                    *gh-proxy.com*|*ghfast.top*|*/)
+                        log "$(_t "gh-proxy.com / ghfast.top are URL-prefix mirrors, NOT curl -x forward proxies. Use GITHUB_PROXY=https://gh-proxy.com/ (or mirror|https://gh-proxy.com/) instead of proxy|..." "gh-proxy.com / ghfast.top 是 URL 前缀镜像，不是 curl -x 全量代理。请改用 GITHUB_PROXY=https://gh-proxy.com/（或 mirror|https://gh-proxy.com/），不要用 proxy|...")"
+                        ;;
+                esac
+            fi
+            _gp_bad=1
+        fi
+        if [ "$_gp_bad" = "1" ]; then
+            PROXY_MODE="mirror"; PROXY_ADDR=""; CONNECTION_LABEL="$(_t "Direct" "直连")"
+            log "$(_t "Ignoring GITHUB_PROXY and falling back to Direct; the panel will still be installed. If the core cannot be installed now, install it later from the dashboard (Services → AdGuard Home → Install core)." "已忽略 GITHUB_PROXY 并回退直连，面板仍会继续安装；若本次未能安装核心，可在面板界面继续安装核心（服务 → AdGuard Home → 安装核心）。")"
+        fi
         gh_apply_conn
         log "$(_t "Using proxy from GITHUB_PROXY env: $CONNECTION_LABEL" "使用环境变量指定代理: $CONNECTION_LABEL")"
     else
@@ -858,7 +888,7 @@ AGH_CORE_RESTORE_EOF
 # 发布页。只说「缺 AdGuardHome_linux_arm64.tar.gz」等于只说出了问题，没说怎么解决。
 # 两条直链指向同一份文件：
 #   ① AGH 官方 CDN（static.adtidy.org）—— 走不了 GitHub 镜像；
-#   ② GitHub Release 资产 —— 中国大陆可加镜像前缀（如 https://ghfast.top/）。
+#   ② GitHub Release 资产 —— 中国大陆可加默认镜像前缀（如 https://gh-proxy.com/）。
 # 离线机器请在另一台有网机器上下载后拷贝进来（本脚本此时零联网）。
 # Shared hint for both "no package" and "arch mismatch": an exact filename for THIS machine
 # plus working links, so the user learns how to obtain it rather than just what is missing.
@@ -880,7 +910,7 @@ agh_download_hint() {
     log "$(_t "Download it on a machine with network access (both URLs serve the same file):" "请在可联网的机器上下载（两条直链是同一份文件）：")"
     log "  curl -fLO $AGH_DL_CDN/$_dh_file"
     log "  curl -fLO $AGH_DL_GH/$_dh_file"
-    log "  $(_t "The second is GitHub; mainland CN may prefix it with a mirror, e.g. https://ghfast.top/" "第二条是 GitHub —— 中国大陆可加镜像前缀，如 https://ghfast.top/")"
+    log "  $(_t "The second is GitHub; mainland CN may prefix it with the default mirror, e.g. https://gh-proxy.com/" "第二条是 GitHub —— 中国大陆可加默认镜像前缀，如 https://gh-proxy.com/")"
     log "$(_t "Release page / all builds:" "发布页 / 全部构建：") https://github.com/AdguardTeam/AdGuardHome/releases/latest"
     log "$(_t "Other channels (beta/edge): same CDN path, replace 'release' with 'beta' or 'edge'." "其他渠道（beta/edge）：CDN 路径相同，把 release 换成 beta / edge。")"
 }
@@ -1009,13 +1039,22 @@ elif [ -f "$AGH_BIN" ]; then
         # sh receives empty input, succeeds, and we still print "installation complete" although
         # nothing was installed. Download to disk first, then run it.
         _agh_inst=$(mktemp 2>/dev/null || echo "/tmp/agh_official_install_$$.sh")
+        _agh_ok=0
         if gh_curl "$AGH_INSTALL_URL" -fsSL -o "$_agh_inst" && [ -s "$_agh_inst" ]; then
-            sh "$_agh_inst" -s -- -r || log "$(_t "The official AdGuard Home installer returned a non-zero exit code; check the output above" "官方 AdGuard Home 安装脚本返回非零退出码，请检查上面的输出")"
+            if sh "$_agh_inst" -s -- -r; then
+                _agh_ok=1
+            else
+                log "$(_t "The official AdGuard Home installer returned a non-zero exit code; check the output above" "官方 AdGuard Home 安装脚本返回非零退出码，请检查上面的输出")"
+            fi
         else
             log "$(_t "Failed to download the official AdGuard Home installer — the core was NOT reinstalled" "下载官方 AdGuard Home 安装脚本失败 —— 核心未重新安装")"
         fi
         rm -f "$_agh_inst" 2>/dev/null || true
-        log "$(_t "AdGuard Home installation complete" "AdGuard Home 安装完成")"
+        if [ "$_agh_ok" = "1" ]; then
+            log "$(_t "AdGuard Home installation complete" "AdGuard Home 安装完成")"
+        else
+            log "$(_t "AdGuard Home core reinstall FAILED; continuing with the panel only. You can install the core later from the dashboard (Services → AdGuard Home → Install core), or fix the connection / place the official core tarball next to the project and re-run." "AdGuard Home 核心重装失败，继续安装面板。装好后可在面板界面继续安装核心（服务 → AdGuard Home → 安装核心）；也可修复连接或把官方核心压缩包放到项目目录后重跑。")"
+        fi
     else
         log "$(_t "Skipped AdGuard Home core install, keeping current version" "跳过 AdGuard Home 核心安装，保留当前版本")"
     fi
@@ -1024,13 +1063,22 @@ else
     # 同上：先落盘再执行，避免 curl 失败被 sh 的空输入吞掉 / Same as above: download to disk
     # first so a curl failure cannot be swallowed by sh receiving empty input.
     _agh_inst=$(mktemp 2>/dev/null || echo "/tmp/agh_official_install_$$.sh")
+    _agh_ok=0
     if gh_curl "$AGH_INSTALL_URL" -fsSL -o "$_agh_inst" && [ -s "$_agh_inst" ]; then
-        sh "$_agh_inst" || log "$(_t "The official AdGuard Home installer returned a non-zero exit code; check the output above" "官方 AdGuard Home 安装脚本返回非零退出码，请检查上面的输出")"
+        if sh "$_agh_inst"; then
+            _agh_ok=1
+        else
+            log "$(_t "The official AdGuard Home installer returned a non-zero exit code; check the output above" "官方 AdGuard Home 安装脚本返回非零退出码，请检查上面的输出")"
+        fi
     else
         log "$(_t "Failed to download the official AdGuard Home installer — the core was NOT installed" "下载官方 AdGuard Home 安装脚本失败 —— 核心未安装")"
     fi
     rm -f "$_agh_inst" 2>/dev/null || true
-    log "$(_t "AdGuard Home installation complete" "AdGuard Home 安装完成")"
+    if [ "$_agh_ok" = "1" ]; then
+        log "$(_t "AdGuard Home installation complete" "AdGuard Home 安装完成")"
+    else
+        log "$(_t "AdGuard Home core installation FAILED; continuing with the panel only. You can install the core later from the dashboard (Services → AdGuard Home → Install core), or fix the connection / place the official core tarball next to the project and re-run." "AdGuard Home 核心安装失败，继续安装面板。装好后可在面板界面继续安装核心（服务 → AdGuard Home → 安装核心）；也可修复连接或把官方核心压缩包放到项目目录后重跑。")"
+    fi
 fi
 
 echo ""
@@ -1539,7 +1587,7 @@ if grep -q 'loadc' /usr/lib/lua/luci/controller/adguardhome.lua 2>/dev/null; the
     log "$(_t "Warning: controller.lua still contains old code (i18n.loadc)" "⚠ 警告: controller.lua 仍包含旧代码 (i18n.loadc)")"
     log "  $(_t "Possibly GitHub CDN cache not refreshed. Try:" "可能是 GitHub CDN 缓存未刷新，请尝试以下方法:")"
     log "  1) $(_t "wait a few minutes then re-run the installer" "等待几分钟后重新运行安装")"
-    log "  2) $(_t "use a proxy: GITHUB_PROXY=https://ghfast.top/ sh install.sh (mirror, CN only) | GITHUB_PROXY=proxy|http://127.0.0.1:7890 sh install.sh (full proxy)" "使用代理: GITHUB_PROXY=https://ghfast.top/ sh install.sh（镜像源，仅中国大陆）| GITHUB_PROXY=proxy|http://127.0.0.1:7890 sh install.sh（全量代理）")"
+    log "  2) $(_t "use a proxy: GITHUB_PROXY=https://gh-proxy.com/ sh install.sh (mirror, CN only) | GITHUB_PROXY='proxy|http://127.0.0.1:7890' sh install.sh (full proxy)" "使用代理: GITHUB_PROXY=https://gh-proxy.com/ sh install.sh（镜像源，仅中国大陆）| GITHUB_PROXY='proxy|http://127.0.0.1:7890' sh install.sh（全量代理）")"
     log "  3) $(_t "verify manually: curl -fsSL '${RAW_BASE}/files/luci/controller/adguardhome.lua' | grep loadc" "手动验证: curl -fsSL '${RAW_BASE}/files/luci/controller/adguardhome.lua' | grep loadc")"
 else
     log "  ✓ $(_t "controller.lua verified" "controller.lua 验证通过")"
@@ -1586,5 +1634,9 @@ if [ "$_backup_count" -gt 0 ] 2>/dev/null; then
     echo "   $(_t "Or via panel → Services → AdGuard Home → Backup Management" "或在面板 → 服务 → AdGuard Home → 备份管理 中操作")"
 fi
 echo ""
+if [ ! -f "$AGH_BIN" ]; then
+    echo " $(_t "NOTE: AdGuard Home core is NOT installed — install it from the dashboard: LuCI → Services → AdGuard Home → Install core" "提示：AdGuard Home 核心尚未安装 —— 可在面板中安装：LuCI → 服务 → AdGuard Home → 安装核心")"
+    echo ""
+fi
 echo " $(_t "Please refresh your browser → LuCI → Services → AdGuard Home" "请刷新浏览器 → LuCI → 服务 → AdGuard Home")"
 echo "========================================================="

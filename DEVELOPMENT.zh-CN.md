@@ -39,7 +39,7 @@ python3 tools/po2lmo.py files/luci/i18n/adguardhome.zh-cn.po files/luci/i18n/adg
    - `manifest.json` → `"version"`（运行时单一数据源：`adguardhome.lua` 读取已部署的 `/usr/share/adguardhome-dashboard/manifest.json` 获知已安装版本）
    - `files/view/dashboard.js` → `DASHBOARD_VIEW_VERSION`（「防旧视图」自修复的比对基准）
    - `README.md` / `README.zh-CN.md` → 各自顶部 `**vX.Y.Z**` 标记
-   - `README.md` / `README.zh-CN.md` → `- **vX.Y.Z**` 变更记录条目（英文在前、中文对照）
+   - `CHANGELOG.md` / `CHANGELOG.zh-CN.md` → `- **vX.Y.Z**` 发布说明条目（英文在前、中文对照）。README 不承载 release 说明；打 tag 时工作流会把这些条目发布到 GitHub Release 页面
 
 4. **重新生成内容指纹清单**（任何对 `files/` 下文件的改动都必须执行，否则 install/面板升级会判定 sha256 不匹配而中止）：
    ```sh
@@ -62,9 +62,9 @@ python3 tools/po2lmo.py files/luci/i18n/adguardhome.zh-cn.po files/luci/i18n/adg
    sh scripts/release.sh --check
    ```
 
-   它会强制校验版本一致性（上述四处）、双语变更记录条目、代码语法（`sh -n` / `node --check` / `luac -p`）、`checksums.sha256` 指纹与 `changes_package/` 同步。CI 以 `--check --strict` 跑同一脚本，因此本地能拦下的问题在 CI 同样会中止发版。
+   它会强制校验版本一致性（上述四处）、`CHANGELOG.md` / `CHANGELOG.zh-CN.md` 中的双语发布说明条目、代码语法（`sh -n` / `node --check` / `luac -p`）、`checksums.sha256` 指纹与 `changes_package/` 同步。CI 以 `--check --strict` 跑同一脚本，因此本地能拦下的问题在 CI 同样会中止发版。
 
-7. `git add files/ checksums.sha256 manifest.json README.md README.zh-CN.md && git commit -m "release: vX.Y.Z — …" && git push origin main`
+7. `git add files/ checksums.sha256 manifest.json README.md README.zh-CN.md CHANGELOG.md CHANGELOG.zh-CN.md && git commit -m "release: vX.Y.Z — …" && git push origin main`
 
    推到 main 后，所有路由器上点「检查面板更新」即可看到新版本并在线升级。
 
@@ -74,7 +74,7 @@ python3 tools/po2lmo.py files/luci/i18n/adguardhome.zh-cn.po files/luci/i18n/adg
    git tag vX.Y.Z && git push origin main --tags
    ```
 
-   `.github/workflows/release.yml` 会检出该 tag、先跑 `sh scripts/release.sh --check --strict`、再用 `scripts/make_package.sh` 生成压缩包，并作为资产附到 GitHub Release。
+   `.github/workflows/release.yml` 会检出该 tag、先跑 `sh scripts/release.sh --check --strict`、再用 `scripts/make_package.sh` 生成压缩包，把 `CHANGELOG.md` / `CHANGELOG.zh-CN.md` 中当前版本的双语条目作为 Release Notes 发布到 Release 页面，并把压缩包作为资产附上。
 
    > 该压缩包是**精简的离线安装包**——只含可部署文件、安装脚本、`manifest.json`、`checksums.sha256`、`OFFLINE_PACKAGE` 与 `INSTALL.md`。文档（README / LICENSE / DEVELOPMENT）**刻意不随包**：完整项目源码就是每个 Release 自动附带的 *Source code* 归档。
 

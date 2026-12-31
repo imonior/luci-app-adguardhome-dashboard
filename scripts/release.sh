@@ -73,14 +73,19 @@ for rf in README.md README.zh-CN.md; do
     fi
 done
 
-# ── 2. Changelog bilingual entries / 变更记录双语条目 ──
-hdr "Changelog entries / 变更记录条目"
-for rf in README.md README.zh-CN.md; do
-    [ -f "$rf" ] || continue
-    if [ -n "$MANIFEST_VER" ] && ! grep -qE "^[[:space:]]*-[[:space:]]*\*\*v${MANIFEST_VER}\*\*" "$rf"; then
-        fail "$rf: no changelog bullet '- **v${MANIFEST_VER}**' found"
+# ── 2. Release notes (bilingual, published on the GitHub Release page) / 双语发布说明 ──
+# README 不承载 release 说明；发布说明维护在 CHANGELOG.md / CHANGELOG.zh-CN.md，
+# 由 .github/workflows/release.yml 在打 tag 时发布到 Release 页面。
+# Release notes live in CHANGELOG.md / CHANGELOG.zh-CN.md (not README.md) and are
+# published to the GitHub Release page by .github/workflows/release.yml on tag push.
+hdr "Release notes / 双语发布说明"
+for rf in CHANGELOG.md CHANGELOG.zh-CN.md; do
+    if [ ! -f "$rf" ]; then
+        fail "$rf: missing (release notes source for the Release page)"
+    elif [ -n "$MANIFEST_VER" ] && ! grep -qE "^-[[:space:]]*\*\*v${MANIFEST_VER}\*\*" "$rf"; then
+        fail "$rf: no release-notes entry '- **v${MANIFEST_VER}**' found"
     else
-        ok "$rf: changelog bullet present"
+        ok "$rf: release-notes entry present"
     fi
 done
 

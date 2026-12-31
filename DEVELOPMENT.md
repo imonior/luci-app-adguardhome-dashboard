@@ -39,7 +39,7 @@ python3 tools/po2lmo.py files/luci/i18n/adguardhome.zh-cn.po files/luci/i18n/adg
    - `manifest.json` → `"version"` (the runtime single source of truth: `adguardhome.lua` reads the deployed `/usr/share/adguardhome-dashboard/manifest.json` to learn the installed version)
    - `files/view/dashboard.js` → `DASHBOARD_VIEW_VERSION` (the baseline the anti-stale-view self-heal compares against)
    - `README.md` / `README.zh-CN.md` → the `**vX.Y.Z**` heading near the top of each file
-   - `README.md` / `README.zh-CN.md` → a `- **vX.Y.Z**` changelog entry (English first, Chinese companion)
+   - `CHANGELOG.md` / `CHANGELOG.zh-CN.md` → a `- **vX.Y.Z**` release-notes entry (English first, Chinese companion). README carries no release notes; the workflow publishes these entries to the GitHub Release page on tag push.
 
 4. **Regenerate the content-fingerprint manifest** (required after ANY change to files under `files/`; otherwise install/panel-upgrade will abort with a sha256 mismatch):
    ```sh
@@ -62,9 +62,9 @@ python3 tools/po2lmo.py files/luci/i18n/adguardhome.zh-cn.po files/luci/i18n/adg
    sh scripts/release.sh --check
    ```
 
-   It enforces version consistency (all four places above), bilingual changelog entries, code syntax (`sh -n` / `node --check` / `luac -p`), the `checksums.sha256` fingerprint and the `changes_package/` sync. CI runs the same script as `--check --strict`, so anything it catches locally would abort the release too.
+   It enforces version consistency (all four places above), bilingual release-notes entries in `CHANGELOG.md` / `CHANGELOG.zh-CN.md`, code syntax (`sh -n` / `node --check` / `luac -p`), the `checksums.sha256` fingerprint and the `changes_package/` sync. CI runs the same script as `--check --strict`, so anything it catches locally would abort the release too.
 
-7. `git add files/ checksums.sha256 manifest.json README.md README.zh-CN.md && git commit -m "release: vX.Y.Z — …" && git push origin main`
+7. `git add files/ checksums.sha256 manifest.json README.md README.zh-CN.md CHANGELOG.md CHANGELOG.zh-CN.md && git commit -m "release: vX.Y.Z — …" && git push origin main`
 
    After pushing to main, every router can click "Check panel update" to see the new version and upgrade online.
 
@@ -74,7 +74,7 @@ python3 tools/po2lmo.py files/luci/i18n/adguardhome.zh-cn.po files/luci/i18n/adg
    git tag vX.Y.Z && git push origin main --tags
    ```
 
-   `.github/workflows/release.yml` then checks out the tag, runs `sh scripts/release.sh --check --strict`, builds the tarball with `scripts/make_package.sh` and attaches it to the GitHub Release.
+   `.github/workflows/release.yml` then checks out the tag, runs `sh scripts/release.sh --check --strict`, builds the tarball with `scripts/make_package.sh`, publishes the current version's bilingual entry from `CHANGELOG.md` / `CHANGELOG.zh-CN.md` as the Release notes and attaches the tarball to the GitHub Release.
 
    > The tarball is a **lean offline installer** — deployable files, installer, `manifest.json`, `checksums.sha256`, `OFFLINE_PACKAGE` and `INSTALL.md` only. Documentation (README/LICENSE/DEVELOPMENT) is deliberately **not** bundled: the complete project source is the auto-generated *Source code* archive attached to every release.
 

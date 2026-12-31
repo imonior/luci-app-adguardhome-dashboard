@@ -69,21 +69,53 @@ jobs:
           # place; remove it first so the recreation is idempotent. Without
           # --cleanup-tag only the release is removed, never the git tag.
           gh release delete "$TAG" --yes 2>/dev/null || echo "no existing release for $TAG (first publish)"
-          # Release body is bilingual: English first (default), Chinese after.
-          NOTES=$(cat <<'EOF'
-          Offline install: download the tarball below, extract it, then run
-          `scripts/install.sh` — see INSTALL.md inside the package for details.
-          The AdGuard Home core is never bundled; drop the official
-          `AdGuardHome_linux_<arch>.tar.gz` next to the extracted folder and the
-          installer picks it up automatically.
+          # Release notes live on the Release page (not in README.md): publish the current
+          # version's bilingual entry from CHANGELOG.md / CHANGELOG.zh-CN.md, English first.
+          # 发布说明发布在 Release 页面（不放 README）：从 CHANGELOG 取当前版本的中英文条目，
+          # 英文在前、中文在后。
+          NOTES=$(python3 - "$TAG" <<'PY'
+          import re, sys
+          tag = sys.argv[1]
 
-          ---
+          def section(path):
+              out, on = [], False
+              for line in open(path, encoding='utf-8').read().splitlines():
+                  if not on and re.match(r'^- \*\*' + re.escape(tag) + r'\*\*\s*$', line):
+                      on = True
+                      out.append(line)
+                      continue
+                  if on and re.match(r'^- \*\*v\d+\.\d+\.\d+\*\*', line):
+                      break
+                  if on:
+                      out.append(line)
+              body = '\n'.join(out).strip()
+              if not body:
+                  raise SystemExit('missing release notes for %s in %s' % (tag, path))
+              return body
 
-          离线安装：下载下方压缩包并解压，运行 `scripts/install.sh` 即可（详见包内
-          INSTALL.md）。本包不包含 AdGuard Home 核心——把官方
-          `AdGuardHome_linux_<arch>.tar.gz` 放在解压目录（或其上一级），
-          安装脚本会自动识别并安装。
-          EOF
+          en = section('CHANGELOG.md')
+          zh = section('CHANGELOG.zh-CN.md')
+          print('Offline install: download the tarball below, extract it, then run')
+          print('`scripts/install.sh` — see INSTALL.md inside the package for details.')
+          print('The AdGuard Home core is never bundled; drop the official')
+          print('`AdGuardHome_linux_<arch>.tar.gz` next to the extracted folder and the')
+          print('installer picks it up automatically.')
+          print()
+          print('---')
+          print()
+          print(en)
+          print()
+          print('---')
+          print()
+          print('离线安装：下载下方压缩包并解压，运行 `scripts/install.sh` 即可（详见包内')
+          print('INSTALL.md）。本包不包含 AdGuard Home 核心——把官方')
+          print('`AdGuardHome_linux_<arch>.tar.gz` 放在解压目录（或其上一级），')
+          print('安装脚本会自动识别并安装。')
+          print()
+          print('---')
+          print()
+          print(zh)
+          PY
           )
           # 未匹配到时会把字面量 dist/*.tar.gz 传给 gh 并报错，正好起到断言作用。
           # A non-matching glob is passed literally to gh, which then fails — a built-in assertion.

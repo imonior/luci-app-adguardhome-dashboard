@@ -7,7 +7,7 @@
  * 用于「防旧视图」自修复：若服务端版本与此不一致，说明浏览器在跑缓存的旧 JS，自动清缓存硬重载。
  * Version of THIS view JS (keep in sync with the release version / manifest.json when bumping).
  * Drives the anti-stale-view self-heal: a server version mismatch means a cached old JS is running. */
-var DASHBOARD_VIEW_VERSION = "2.8.1";
+var DASHBOARD_VIEW_VERSION = "2.8.2";
 /* 本视图 JS 的部署路径（自修复时用于绕过 HTTP 缓存重新拉取自己）
  * Deployed path of this view JS (used by the self-heal to re-fetch itself past the HTTP cache). */
 
@@ -85,7 +85,6 @@ var _EN = {
     '■ 已停止': '■ Stopped',
     'AdGuardHome 已是最新版本': 'AdGuardHome is up to date',
     '网络代理': 'Network Proxy',
-    '切换代理后将实时生效，用于核心与面板的检查/升级请求': 'Selected proxy applies immediately for all update & upgrade requests',
     '直连 (Direct)': 'Direct',
     '测试': 'Test',
     '测试所有': 'Test All',
@@ -166,8 +165,6 @@ var _EN = {
     '自定义代理服务器': 'Custom proxy server',
     '已自动回退到「直连」：原先选中的镜像仅在中国大陆有效': 'Automatically fell back to Direct: the selected mirror only works in mainland China',
     '自定义的镜像源同样通常仅在中国大陆有效': 'Custom mirrors are likewise usually mainland-China only',
-    '镜像源：把 GitHub 地址拼在其前缀后（仅中国大陆通常有效）': 'Mirror: GitHub URLs are prefixed with it (usually mainland China only)',
-    '全量代理：形如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080（任意地区可用）': 'Full proxy: e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080 (works anywhere)',
     '请求失败或超时（服务端未返回结果）': 'Request failed or timed out (the server returned no result)',
     '浏览器已加载：': 'Loaded in browser: ',
     '清缓存并重载': 'Clear Cache & Reload',
@@ -183,6 +180,9 @@ var _EN = {
     '我已禁用缓存，刷新页面': 'I have disabled the cache - reload',
     '需要手动禁用浏览器缓存：Chrome/Edge/Firefox 请在开发者工具 Network 面板勾选 Disable cache；Safari 请用 开发 → 停用缓存。然后刷新本页。': 'Manual browser-cache disable required: in Chrome/Edge/Firefox tick Disable cache in the DevTools Network panel; in Safari use Develop -> Disable Caches. Then reload this page.',
     '关闭': 'Close',
+    '镜像前缀（mirror|）与全量代理（proxy|）作用不同，按连接类型选择': 'Mirror prefix (mirror|) and full proxy (proxy|) have different scopes — pick by connection type',
+    '镜像前缀：仅拼接 GitHub URL，用于面板升级、版本检查与核心升级的 GitHub 兜底下载；核心主升级直连 static.adtidy.org，不受影响': 'Mirror prefix: prepended to GitHub URLs only (panel upgrades, version checks, core upgrade GitHub fallback); the core primary upgrade goes direct to static.adtidy.org and is unaffected',
+    '全量代理：curl -x 转发，URL 不变（任意地区可用）；仅用于本项目 GitHub 下载链路，不注入系统或核心进程环境变量': 'Full proxy: curl -x relay, URL unchanged (any region); applies only to this project\'s GitHub downloads, never injected into system or core process env',
 };
 
 var _ZH_CACHE = null;  // _isChinese 结果缓存，页面生命周期内不用重复检测 / cache _isChinese result; no re-detect within page lifetime
@@ -759,8 +759,8 @@ return view.extend({
          * They are not interchangeable: passing a proxy address as a prefix yields an invalid URL. */
         var proxyBuiltins = [
             { value: '',                             label: T('直连 (Direct)'), short: 'Direct' },
-            { value: 'mirror|https://ghfast.top/',   label: 'ghfast.top',       short: 'ghfast.top',   cnOnly: true },
-            { value: 'mirror|https://gh-proxy.com/', label: 'gh-proxy.com',     short: 'gh-proxy.com', cnOnly: true }
+            { value: 'mirror|https://gh-proxy.com/', label: 'gh-proxy.com',     short: 'gh-proxy.com', cnOnly: true },
+            { value: 'mirror|https://ghfast.top/',   label: 'ghfast.top',       short: 'ghfast.top',   cnOnly: true }
         ];
         var proxyRadioEls = [];
         var proxyLatencyEls = {};
@@ -904,10 +904,19 @@ return view.extend({
         /* 供删除成功后即时显示恢复入口 / used to reveal the restore entry right after a removal */
         this._proxyRevealRestore = function() { proxyRestoreBtn.style.display = ''; };
 
+        /* 两种连接类型的作用范围不同：镜像前缀只拼在 GitHub URL 前，无法帮到
+         * static.adtidy.org；全量代理走 curl -x，但本项目同样只把它用于 GitHub
+         * 下载链路，不注入系统/核心进程环境变量。核心主升级 AdGuardHome --update
+         * 始终直连 static.adtidy.org，核心兜底下载才走这里的代理。
+         * The two connection types have different scopes: a mirror prefix is only
+         * prepended to GitHub URLs and cannot help static.adtidy.org; a full proxy
+         * uses curl -x but is likewise only applied to this project's GitHub
+         * downloads, never exported to system/core processes. Primary core upgrade
+         * (AdGuardHome --update) always goes direct; only the fallback uses this proxy. */
         var proxyHeader = E('div', { style: 'margin-bottom:10px; font-size:12px; color:#888' }, [
-            E('div', {}, T('切换代理后将实时生效，用于核心与面板的检查/升级请求')),
-            E('div', { style: 'margin-top:3px' }, T('镜像源：把 GitHub 地址拼在其前缀后（仅中国大陆通常有效）')),
-            E('div', { style: 'margin-top:3px' }, T('全量代理：形如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080（任意地区可用）'))
+            E('div', {}, T('镜像前缀（mirror|）与全量代理（proxy|）作用不同，按连接类型选择')),
+            E('div', { style: 'margin-top:3px' }, T('镜像前缀：仅拼接 GitHub URL，用于面板升级、版本检查与核心升级的 GitHub 兜底下载；核心主升级直连 static.adtidy.org，不受影响')),
+            E('div', { style: 'margin-top:3px' }, T('全量代理：curl -x 转发，URL 不变（任意地区可用）；仅用于本项目 GitHub 下载链路，不注入系统或核心进程环境变量'))
         ]);
 
         /* ── Network egress / region detection banner ── */
@@ -1265,7 +1274,7 @@ return view.extend({
     },
 
     /* ── Proxy control logic ── */
-    /* 预置镜像（ghfast.top / gh-proxy.com）只在中国大陆有效：境外时收起这些行。
+    /* 预置镜像（默认 gh-proxy.com / 备选 ghfast.top）只在中国大陆有效：境外时收起这些行。
      * 「直连」与两个「自定义」输入框始终保留（手动输入永远可用）。
      * Built-in mirrors serve mainland CN only: collapse them outside CN. Direct and both custom
      * inputs always stay visible. */
